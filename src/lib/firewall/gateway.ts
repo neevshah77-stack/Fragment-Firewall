@@ -25,6 +25,7 @@ import type {
 export interface EvaluateGatewayResult {
   disclosure: DisclosureRecord;
   graph: InferenceGraphData;
+  committedFacts: ExtractedFact[];
 }
 
 /**
@@ -108,7 +109,7 @@ export async function evaluateOutboundMessage(
       auditTrail.push({
         step: "GRAPH_INFERENCE",
         status: "OK",
-        detail: "No cumulative or standalone policy violations inferred. Safe to commit.",
+        detail: "No restricted pattern detected by the active rules.",
         durationMs: Math.max(1, Date.now() - inferStart),
       });
     } else {
@@ -287,6 +288,6 @@ export async function evaluateOutboundMessage(
       createdAt,
     };
 
-    return { disclosure, graph };
+    return { disclosure, graph, committedFacts };
   });
 }

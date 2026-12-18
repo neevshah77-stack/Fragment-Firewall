@@ -56,6 +56,7 @@ export interface PolicyRule {
 }
 
 export interface GraphFact {
+  originalText?: string;
   id: string;
   recipientId: string;
   disclosureId: string;
@@ -130,6 +131,8 @@ export interface RecipientProfile {
 }
 
 export interface InferenceGraphNode {
+  originalText?: string;
+  sessionId?: string;
   id: string;
   label: string;
   kind: "recipient" | "subject" | "fact" | "inferred_secret";

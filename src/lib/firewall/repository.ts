@@ -1,4 +1,4 @@
-import { getDb, type SqlClient } from "@/lib/db/postgres";
+import { getDb, withRecipientTransactionLock, type SqlClient } from "@/lib/db/postgres";
 import type {
   AuditStep,
   Channel,
@@ -138,11 +138,10 @@ export async function getCommittedFactsForRecipient(
 ): Promise<GraphFact[]> {
   const db = client ?? (await getDb());
   const { rows } = await db.query<Record<string, unknown>>(
-    `SELECT id, recipient_id, disclosure_id, agent_id, channel, session_id,
-            subject, predicate, object, category, span_text, confidence, committed, created_at
-     FROM knowledge_facts
-     WHERE recipient_id = $1 AND committed = TRUE
-     ORDER BY created_at ASC`,
+    `SELECT f.*, d.original_text
+     FROM knowledge_facts f JOIN disclosures d ON d.id = f.disclosure_id
+     WHERE f.recipient_id = $1 AND f.committed = TRUE
+     ORDER BY f.created_at ASC`,
     [recipientId]
   );
 
@@ -150,6 +149,7 @@ export async function getCommittedFactsForRecipient(
     id: String(r.id),
     recipientId: String(r.recipient_id),
     disclosureId: String(r.disclosure_id),
+    originalText: String(r.original_text),
     agentId: String(r.agent_id),
     channel: String(r.channel) as Channel,
     sessionId: String(r.session_id),
@@ -165,6 +165,7 @@ export async function getCommittedFactsForRecipient(
 }
 
 export async function listDisclosures(filters?: {
+  scope?: "gateway" | "demo" | "benchmark";
   recipientId?: string;
   agentId?: string;
   verdict?: Verdict;
@@ -173,6 +174,12 @@ export async function listDisclosures(filters?: {
   const db = await getDb();
   const clauses: string[] = [];
   const params: unknown[] = [];
+  // Apply the activity scope before LIMIT so busy synthetic runs cannot hide manual records.
+  const bench = "recipient_id LIKE 'bench-%@eval.local'";
+  const demo = "recipient_id LIKE 'demo-%@demo.local'";
+  if (filters?.scope === "gateway") clauses.push(`NOT (${bench} OR ${demo})`);
+  if (filters?.scope === "benchmark") clauses.push(bench);
+  if (filters?.scope === "demo") clauses.push(demo);
 
   if (filters?.recipientId) {
     params.push(filters.recipientId);
@@ -270,7 +277,7 @@ export async function listRecipientsWithStats(): Promise<RecipientProfile[]> {
 }
 
 export async function clearRecipientState(recipientId: string): Promise<void> {
-  const db = await getDb();
-  await db.query(`DELETE FROM knowledge_facts WHERE recipient_id = $1`, [recipientId]);
-  await db.query(`DELETE FROM disclosures WHERE recipient_id = $1`, [recipientId]);
+  await withRecipientTransactionLock(recipientId, async (db) => {
+    await db.query(`DELETE FROM disclosures WHERE recipient_id = $1`, [recipientId]);
+  });
 }

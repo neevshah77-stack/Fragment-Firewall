@@ -1,34 +1,30 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
+import localFont from "next/font/local";
+import { connection } from "next/server";
+import { AppShell } from "@/components/AppShell";
+import { storageMode } from "@/lib/db/postgres";
 import "./globals.css";
-
-const plexSans = IBM_Plex_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-sans",
+const sans = localFont({
+  src: "../../node_modules/next/dist/next-devtools/server/font/geist-latin.woff2",
+  variable: "--sans",
+  weight: "100 900",
 });
-
-const plexMono = IBM_Plex_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  variable: "--font-mono",
+const mono = localFont({
+  src: "../../node_modules/next/dist/next-devtools/server/font/geist-mono-latin.woff2",
+  variable: "--mono",
+  weight: "100 900",
 });
-
 export const metadata: Metadata = {
-  title: "Fragment Firewall — Stateful AI Mosaic Leakage Gateway",
+  title: "Fragment Firewall — Stateful Protection Against Cumulative AI Data Leakage",
   description:
-    "Stateful security gateway protecting against cumulative cross-agent AI data leakage using knowledge graphs, deterministic policies, and transactional authorization.",
+    "Trace the facts AI agents disclose and see how recipient history changes a security decision.",
 };
-
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  await connection();
   return (
-    <html lang="en" className={`${plexSans.variable} ${plexMono.variable}`}>
-      <body className="min-h-screen bg-[#f4f5f7] text-[#111318]">
-        {children}
+    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+      <body>
+        <AppShell storage={storageMode()}>{children}</AppShell>
       </body>
     </html>
   );

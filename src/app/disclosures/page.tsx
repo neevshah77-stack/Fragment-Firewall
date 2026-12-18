@@ -1,309 +1,232 @@
 "use client";
-
-import React, { useCallback, useEffect, useState } from "react";
-import { RefreshCw, Trash2 } from "lucide-react";
-import { AppShell } from "@/components/AppShell";
+import { useState } from "react";
+import { FileSearch, RefreshCw, RotateCcw, Search } from "lucide-react";
+import { PageTitle } from "@/components/AppShell";
+import { Evidence } from "@/components/Evidence";
+import { ResetConfirmation } from "@/components/Modal";
 import { StatelessBadge, VerdictBadge } from "@/components/StatusBadge";
-import type { DisclosureRecord, RecipientProfile, Verdict } from "@/lib/types";
+import { useResource } from "@/components/useResource";
+import { channels, errorText, formatTime, recipientName, request, scopeOf } from "@/lib/display";
+import type { DisclosureRecord, RecipientProfile } from "@/lib/types";
 
-export default function DisclosuresPage() {
-  const [recipients, setRecipients] = useState<RecipientProfile[]>([]);
-  const [disclosures, setDisclosures] = useState<DisclosureRecord[]>([]);
-  const [filterRecipient, setFilterRecipient] = useState<string>("");
-  const [filterVerdict, setFilterVerdict] = useState<string>("");
-  const [selected, setSelected] = useState<DisclosureRecord | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  const loadData = useCallback(async () => {
+async function loadLedger(query: string, signal: AbortSignal) {
+  const [{ recipients }, { disclosures }] = await Promise.all([
+    request<{ recipients: RecipientProfile[] }>("/api/recipients", { signal }),
+    request<{ disclosures: DisclosureRecord[] }>(`/api/disclosures?${query}`, { signal }),
+  ]);
+  return { recipients, disclosures };
+}
+const scopes = { gateway: "Gateway", demo: "Demo & race", benchmark: "Benchmark" };
+export default function Ledger() {
+  const [scope, setScope] = useState("gateway");
+  const [recipient, setRecipient] = useState("");
+  const [verdict, setVerdict] = useState("");
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [clearing, setClearing] = useState(false);
+  const [failure, setFailure] = useState("");
+  const query = new URLSearchParams({ scope, recipientId: recipient, verdict }).toString();
+  const { data, loading, error, refresh } = useResource(query, loadLedger);
+  const recipients = data?.recipients.filter((r) => scopeOf(r.id) === scope) ?? [];
+  const visible = (data?.disclosures ?? []).filter((d) =>
+    [d.agentId, d.channel, d.originalText, d.finalText, d.sessionId]
+      .join(" ")
+      .toLowerCase()
+      .includes(search.trim().toLowerCase()),
+  );
+  const record = visible.find((d) => d.id === selected) ?? visible[0];
+  async function reset() {
+    setClearing(true);
+    setFailure("");
+    setConfirm("");
     try {
-      const qs = new URLSearchParams();
-      if (filterRecipient) qs.set("recipientId", filterRecipient);
-      if (filterVerdict) qs.set("verdict", filterVerdict as Verdict);
-
-      const [recRes, discRes] = await Promise.all([
-        fetch("/api/recipients"),
-        fetch(`/api/disclosures?${qs.toString()}`),
-      ]);
-      if (recRes.ok) {
-        const recData = (await recRes.json()) as {
-          recipients: RecipientProfile[];
-        };
-        setRecipients(recData.recipients);
-      }
-      if (discRes.ok) {
-        const discData = (await discRes.json()) as {
-          disclosures: DisclosureRecord[];
-        };
-        setDisclosures(discData.disclosures);
-      }
+      await request(`/api/disclosures?recipientId=${encodeURIComponent(confirm)}`, { method: "DELETE" });
+      refresh();
+    } catch (err) {
+      setFailure(errorText(err));
     } finally {
-      setLoading(false);
+      setClearing(false);
     }
-  }, [filterRecipient, filterVerdict]);
-
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      if (!active) return;
-      await loadData();
-    })();
-    return () => {
-      active = false;
-    };
-  }, [loadData]);
-
-  const handleClearRecipient = async (id: string) => {
-    await fetch(`/api/disclosures?recipientId=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (selected?.recipientId === id) setSelected(null);
-    await loadData();
-  };
-
+  }
   return (
-    <AppShell
-      pageTitle="Cross-Agent Disclosure Ledger"
-      pageSubtitle="Per-recipient cumulative disclosure telemetry across independent AI agents, sessions, and communication channels."
-      headerRight={
-        <button
-          type="button"
-          onClick={loadData}
-          className="inline-flex items-center gap-1.5 rounded border border-[#cdd0d5] bg-white px-3 py-1.5 text-[12px] font-medium text-[#111318] hover:bg-[#f4f5f7]"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+    <>
+      <PageTitle
+        title="Disclosure ledger"
+        description="Investigate outbound attempts, released facts and the decisions behind them."
+      >
+        <button className="btn" onClick={refresh} disabled={loading || clearing}>
+          <RefreshCw className={loading ? "spin" : ""} />
           Refresh
         </button>
-      }
-    >
-      {/* Recipient Cumulative Exposure Matrix */}
-      <section className="mb-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        {recipients.map((rec) => (
-          <div
-            key={rec.id}
-            className="rounded border border-[#e2e4e9] bg-white p-3.5"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="truncate font-mono text-[11.5px] font-semibold text-[#111318]">
-                  {rec.id}
-                </div>
-                <div className="text-[11px] text-[#7c828d]">{rec.label}</div>
-              </div>
+      </PageTitle>
+      <div className="stack">
+        <div className="between">
+          <div className="actions" aria-label="Activity source">
+            {Object.entries(scopes).map(([id, label]) => (
               <button
-                type="button"
-                onClick={() => handleClearRecipient(rec.id)}
-                title="Reset recipient state"
-                className="rounded p-1 text-[#7c828d] hover:bg-[#fef2f2] hover:text-[#991b1b]"
+                className="btn"
+                aria-pressed={scope === id}
+                key={id}
+                onClick={() => {
+                  setScope(id);
+                  setRecipient("");
+                  setSelected("");
+                  setSearch("");
+                  setVerdict("");
+                }}
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                {label}
               </button>
-            </div>
-
-            <div className="mt-3">
-              <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-[#525866]">
-                <span>EXPOSURE INDEX</span>
-                <span className="tabular-nums font-semibold text-[#111318]">
-                  {rec.riskIndex}/100
-                </span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e2e4e9]">
-                <div
-                  className={`h-full ${
-                    rec.riskIndex >= 65
-                      ? "bg-[#b91c1c]"
-                      : rec.riskIndex >= 30
-                      ? "bg-[#b45309]"
-                      : "bg-[#111318]"
-                  }`}
-                  style={{ width: `${rec.riskIndex}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="mt-3 flex items-center justify-between border-t border-[#e2e4e9] pt-2 font-mono text-[10.5px] text-[#525866]">
-              <span>FACTS: {rec.committedFactCount}</span>
-              <span>BLK: {rec.blockedCount}</span>
-              <span>RW: {rec.rewrittenCount}</span>
-              <span>OK: {rec.allowedCount}</span>
-            </div>
+            ))}
           </div>
-        ))}
-      </section>
-
-      {/* Filters */}
-      <section className="mb-4 flex flex-wrap items-center gap-3 rounded border border-[#e2e4e9] bg-white px-3.5 py-2.5">
-        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#7c828d]">
-          Filters:
-        </span>
-        <select
-          aria-label="Filter by Recipient"
-          value={filterRecipient}
-          onChange={(e) => setFilterRecipient(e.target.value)}
-          className="rounded border border-[#cdd0d5] bg-white px-2.5 py-1 text-[12px] text-[#111318]"
-        >
-          <option value="">All Recipients</option>
-          {recipients.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.id}
-            </option>
-          ))}
-        </select>
-
-        <select
-          aria-label="Filter by Verdict"
-          value={filterVerdict}
-          onChange={(e) => setFilterVerdict(e.target.value)}
-          className="rounded border border-[#cdd0d5] bg-white px-2.5 py-1 font-mono text-[12px] text-[#111318]"
-        >
-          <option value="">All Verdicts</option>
-          <option value="ALLOWED">ALLOWED</option>
-          <option value="REWRITTEN">REWRITTEN</option>
-          <option value="BLOCKED">BLOCKED</option>
-        </select>
-
-        <span className="ml-auto font-mono text-[11px] text-[#7c828d]">
-          {disclosures.length} record(s)
-        </span>
-      </section>
-
-      {/* Audit Table & Inspector */}
-      <div className="grid gap-4 xl:grid-cols-12">
-        <div className="overflow-x-auto rounded border border-[#e2e4e9] bg-white xl:col-span-8">
-          <table className="w-full text-left text-[12px]">
-            <thead className="border-b border-[#e2e4e9] bg-[#f8f9fb] font-mono text-[10px] uppercase tracking-wider text-[#7c828d]">
-              <tr>
-                <th className="px-3 py-2.5">Agent / Channel</th>
-                <th className="px-3 py-2.5">Recipient</th>
-                <th className="px-3 py-2.5">Payload</th>
-                <th className="px-3 py-2.5">Stateless</th>
-                <th className="px-3 py-2.5">Firewall</th>
-                <th className="px-3 py-2.5 text-right">Latency</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#e2e4e9]">
-              {disclosures.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={6}
-                    className="px-4 py-8 text-center text-[12px] text-[#7c828d]"
-                  >
-                    No disclosure events match your filters. Run a scenario from
-                    Gateway Console or Comparative Benchmark.
-                  </td>
-                </tr>
-              ) : (
-                disclosures.map((d) => (
-                  <tr
-                    key={d.id}
-                    onClick={() => setSelected(d)}
-                    className={`cursor-pointer transition-colors ${
-                      selected?.id === d.id
-                        ? "bg-[#f4f5f7]"
-                        : "hover:bg-[#f8f9fb]"
-                    }`}
-                  >
-                    <td className="px-3 py-2.5 align-top">
-                      <div className="font-mono text-[11.5px] font-semibold text-[#111318]">
-                        {d.agentId}
-                      </div>
-                      <div className="font-mono text-[10px] text-[#7c828d]">
-                        {d.channel} • {d.sessionId}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 align-top font-mono text-[11px] text-[#383e4a]">
-                      {d.recipientId}
-                    </td>
-                    <td className="max-w-xs px-3 py-2.5 align-top text-[#383e4a]">
-                      <div className="line-clamp-2">{d.finalText}</div>
-                    </td>
-                    <td className="px-3 py-2.5 align-top">
-                      <StatelessBadge verdict={d.statelessVerdict} />
-                    </td>
-                    <td className="px-3 py-2.5 align-top">
-                      <VerdictBadge verdict={d.verdict} />
-                    </td>
-                    <td className="px-3 py-2.5 text-right align-top font-mono text-[11px] tabular-nums text-[#525866]">
-                      {d.latencyMs}ms
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Selected Disclosure Inspector */}
-        <div className="rounded border border-[#e2e4e9] bg-white p-4 xl:col-span-4">
-          <div className="mb-2.5 border-b border-[#e2e4e9] pb-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#111318]">
-            Disclosure Audit Inspector
-          </div>
-          {!selected ? (
-            <p className="text-[12px] text-[#7c828d]">
-              Select any row in the ledger to inspect extracted facts, triggered
-              inference chains, and transaction lock metadata.
+          <details className="exposure-help">
+            <summary>How is exposure calculated?</summary>
+            <p>
+              Each committed fact adds 12 points, a rewrite adds 15 and a block adds 22, capped at 100. This
+              activity index includes interventions and does not estimate a probability of leakage.
             </p>
-          ) : (
-            <div className="space-y-3 text-[12px]">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] text-[#525866]">
-                  {selected.id}
-                </span>
-                <VerdictBadge verdict={selected.verdict} />
-              </div>
-
-              <div>
-                <div className="font-mono text-[10px] uppercase text-[#7c828d]">
-                  Original Payload
+          </details>
+        </div>
+        {(failure || error) && <div role="alert">{failure || error}</div>}
+        {recipients.length > 0 && (
+          <div className="exposures">
+            {recipients.map((r) => (
+              <section key={r.id} className="panel exposure">
+                <div className="between">
+                  <button
+                    title={r.id}
+                    className="recipient-filter"
+                    onClick={() => setRecipient(recipient === r.id ? "" : r.id)}
+                    aria-pressed={recipient === r.id}
+                  >
+                    {scope === "gateway" ? r.label : recipientName(r.id)}
+                  </button>
+                  <button
+                    className="icon-btn"
+                    disabled={!r.totalDisclosures || clearing}
+                    aria-label={`Reset ${r.id}`}
+                    title="Reset recipient"
+                    onClick={() => setConfirm(r.id)}
+                  >
+                    <RotateCcw />
+                  </button>
                 </div>
-                <div className="mt-1 rounded border border-[#e2e4e9] bg-[#f8f9fb] p-2 text-[#111318]">
-                  {selected.originalText}
+                {scope === "gateway" && <span className="muted small">{r.id}</span>}
+                <div className="between small">
+                  <span>Exposure index</span>
+                  <strong>{r.riskIndex}/100</strong>
                 </div>
-              </div>
-
-              {selected.finalText !== selected.originalText && (
-                <div>
-                  <div className="font-mono text-[10px] uppercase text-[#92400e]">
-                    Rewritten Output
-                  </div>
-                  <div className="mt-1 rounded border border-[#fde68a] bg-[#fffbeb] p-2 text-[#78350f]">
-                    {selected.finalText}
-                  </div>
+                <div className="track">
+                  <i
+                    style={{
+                      width: `${r.riskIndex}%`,
+                      background:
+                        r.riskIndex >= 65
+                          ? "var(--coral)"
+                          : r.riskIndex >= 30
+                            ? "var(--amber)"
+                            : "var(--accent)",
+                    }}
+                  />
                 </div>
-              )}
-
-              <div>
-                <div className="font-mono text-[10px] uppercase text-[#7c828d]">
-                  Triggered Inference Proofs ({selected.triggeredPolicies.length})
+                <div className="exposure-counts">
+                  {r.committedFactCount} facts · {r.allowedCount} allowed · {r.rewrittenCount} rewritten ·{" "}
+                  {r.blockedCount} blocked
                 </div>
-                {selected.triggeredPolicies.length === 0 ? (
-                  <div className="mt-1 text-[#525866]">
-                    None — safe disclosure committed.
-                  </div>
-                ) : (
-                  <div className="mt-1 space-y-1.5">
-                    {selected.triggeredPolicies.map((p) => (
-                      <div
-                        key={p.policyId}
-                        className="rounded border border-[#fecaca] bg-[#fef2f2] p-2 text-[11.5px] text-[#991b1b]"
-                      >
-                        <div className="font-mono text-[10.5px] font-semibold">
-                          {p.policyCode} • {p.inferredSecret}
-                        </div>
-                        <p className="mt-1">{p.explanation}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="border-t border-[#e2e4e9] pt-2 font-mono text-[10.5px] text-[#7c828d]">
-                LOCK: {selected.txLockId} •{" "}
-                {new Date(selected.createdAt).toLocaleString()}
-              </div>
+              </section>
+            ))}
+          </div>
+        )}
+        <div className="ledger-grid">
+          <section className="panel">
+            <div className="ledger-filters">
+              <select
+                aria-label="Filter by recipient"
+                value={recipient}
+                onChange={(e) => setRecipient(e.target.value)}
+              >
+                <option value="">All recipients</option>
+                {recipients.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {recipientName(r.id)}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Filter by verdict"
+                value={verdict}
+                onChange={(e) => setVerdict(e.target.value)}
+              >
+                <option value="">All verdicts</option>
+                <option value="ALLOWED">Allowed</option>
+                <option value="REWRITTEN">Rewritten</option>
+                <option value="BLOCKED">Blocked</option>
+              </select>
+              <label className="search-box">
+                <Search />
+                <input
+                  type="search"
+                  aria-label="Search loaded records"
+                  placeholder="Agent, channel or text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </label>
             </div>
-          )}
+            <div className="ledger-count" role="status">
+              {loading ? "Loading history…" : `${visible.length} matching records · Latest 120 per filter`}
+            </div>
+            <div className="records">
+              {visible.map((d) => (
+                <button
+                  key={d.id}
+                  className="history-item stack"
+                  aria-pressed={d.id === record?.id}
+                  onClick={() => {
+                    setSelected(d.id);
+                    if (window.innerWidth < 900)
+                      document.getElementById("inspector")?.scrollIntoView({ block: "start" });
+                  }}
+                >
+                  <span className="between">
+                    <strong>
+                      {d.agentId} · {channels[d.channel]}
+                    </strong>
+                    <time>{formatTime(d.createdAt)}</time>
+                    <VerdictBadge verdict={d.verdict} />
+                  </span>
+                  <span className="summary">{d.finalText}</span>
+                  <span className="between muted small">
+                    <span>{recipientName(d.recipientId)}</span>
+                    <StatelessBadge verdict={d.statelessVerdict} />
+                    <code>{d.latencyMs} ms</code>
+                  </span>
+                </button>
+              ))}
+            </div>
+            {!visible.length && !loading && (
+              <p className="empty">No disclosures match this view. Try another activity source or filter.</p>
+            )}
+          </section>
+          <aside className="panel" id="inspector">
+            <div className="panel-head">
+              <h2>
+                <FileSearch />
+                Disclosure inspector
+              </h2>
+            </div>
+            {record ? (
+              <div className="pad">
+                <Evidence key={record.id} record={record} />
+              </div>
+            ) : (
+              <p className="empty">Select a visible record to inspect its evidence.</p>
+            )}
+          </aside>
         </div>
       </div>
-    </AppShell>
+      {confirm && <ResetConfirmation id={confirm} onClose={() => setConfirm("")} onConfirm={reset} />}
+    </>
   );
 }

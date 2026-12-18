@@ -12,6 +12,7 @@ export interface SqlClient {
 }
 
 interface GlobalDbState {
+  storage?: "memory" | "local" | "postgres";
   initializedPromise?: Promise<void>;
   pglite?: PGlite;
   pgPool?: Pool;
@@ -26,8 +27,18 @@ if (!globalForDb.__fragmentFirewallDb) {
 }
 const dbState = globalForDb.__fragmentFirewallDb;
 
+export function storageMode() {
+  if (process.env.FRAGMENT_FIREWALL_TEST_MEMORY === "1") return "memory";
+  return process.env.DATABASE_URL ? "postgres" : "local";
+}
+
 async function getRawClient(): Promise<SqlClient> {
-  if (process.env.DATABASE_URL) {
+  const storage = storageMode();
+  if (dbState.storage && dbState.storage !== storage) {
+    throw new Error("Restart the process before switching database storage.");
+  }
+  dbState.storage = storage;
+  if (storage === "postgres") {
     if (!dbState.pgPool) {
       dbState.pgPool = new Pool({
         connectionString: process.env.DATABASE_URL,
@@ -42,7 +53,7 @@ async function getRawClient(): Promise<SqlClient> {
   }
 
   if (!dbState.pglite) {
-    if (process.env.FRAGMENT_FIREWALL_TEST_MEMORY === "1") {
+    if (storage === "memory") {
       dbState.pglite = new PGlite();
     } else {
       const dataDir = path.join(process.cwd(), ".data", "pglite");
@@ -204,20 +215,28 @@ export async function withRecipientTransactionLock<T>(
   locks.set(recipientId, chained);
 
   await previous;
-  const client = await getDb();
-
   try {
-    await client.query("BEGIN");
-    const result = await fn(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (err) {
+    await getDb();
+    // Keep every statement on one connection. PGlite also queues other
+    // recipients' queries outside the active transaction on its single client.
+    if (dbState.pglite) return await dbState.pglite.transaction(tx => fn(tx));
+    const connection = await dbState.pgPool!.connect();
     try {
-      await client.query("ROLLBACK");
-    } catch {
-      // Ignore rollback errors if connection is already aborted
+      await connection.query("BEGIN");
+      const result = await fn({
+        async query<R>(sql: string, params?: unknown[]) {
+          const { rows } = await connection.query(sql, params);
+          return { rows: rows as R[] };
+        },
+      });
+      await connection.query("COMMIT");
+      return result;
+    } catch (err) {
+      await connection.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      connection.release();
     }
-    throw err;
   } finally {
     releaseCurrent();
     if (locks.get(recipientId) === chained) {
@@ -227,6 +246,9 @@ export async function withRecipientTransactionLock<T>(
 }
 
 export async function resetAllStateForTesting(): Promise<void> {
+  if (storageMode() !== "memory") {
+    throw new Error("Test reset requires disposable in-memory storage.");
+  }
   const client = await getDb();
   await client.query("DELETE FROM knowledge_facts");
   await client.query("DELETE FROM disclosures");

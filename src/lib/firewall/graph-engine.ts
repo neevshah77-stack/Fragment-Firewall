@@ -279,6 +279,8 @@ export function buildInferenceGraph(params: {
   }
 
   const addSubjectAndFact = (item: {
+    sessionId?: string;
+    originalText?: string;
     id: string;
     subject: string;
     predicate: string;
@@ -320,6 +322,8 @@ export function buildInferenceGraph(params: {
         agentId: item.agentId,
         channel: item.channel,
         disclosureId: item.disclosureId,
+        originalText: item.originalText,
+        sessionId: item.sessionId,
         spanText: item.object,
       });
       edges.push({
@@ -342,6 +346,8 @@ export function buildInferenceGraph(params: {
       agentId: pf.agentId,
       channel: pf.channel,
       disclosureId: pf.disclosureId,
+      sessionId: pf.sessionId,
+      originalText: pf.originalText,
       origin: "prior",
     });
   }

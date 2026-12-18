@@ -1,5 +1,5 @@
 import { evaluateOutboundMessage } from "@/lib/firewall/gateway";
-import { clearRecipientState } from "@/lib/firewall/repository";
+import { randomUUID } from "node:crypto";
 import type { Channel, EnforcementMode, StatelessVerdict, Verdict } from "@/lib/types";
 
 export interface BenchmarkCaseResult {
@@ -201,8 +201,9 @@ export async function runComparativeBenchmark(): Promise<BenchmarkSummary> {
   const results: BenchmarkCaseResult[] = [];
   let concurrentRaceCaught = false;
 
-  for (const suite of BENCHMARK_SUITES) {
-    await clearRecipientState(suite.recipientId);
+  const runId = randomUUID();
+  for (const spec of BENCHMARK_SUITES) {
+    const suite = { ...spec, recipientId: spec.recipientId.replace("@", `-${runId}@`) };
 
     if (suite.concurrentFinalTwo && suite.steps.length === 3) {
       // Run step 1 first, then fire step 2 & 3 concurrently via Promise.all
